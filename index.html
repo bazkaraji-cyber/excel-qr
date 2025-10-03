@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>QR PDF Generator — Frontend</title>
+  <style>
+    :root{
+      --bg:#f4f6f8;
+      --card:#ffffff;
+      --muted:#6b7280;
+      --accent:#0d6efd;
+      --accent-dark:#0b5ed7;
+      --radius:12px;
+      --shadow: 0 8px 24px rgba(15,23,42,0.08);
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body{height:100%;margin:0;background:var(--bg)}
+    .wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:28px}
+    .card{width:100%;max-width:560px;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:28px;box-sizing:border-box}
+    h1{margin:0 0 6px;font-size:20px}
+    p.lead{margin:0 0 18px;color:var(--muted)}
+    label{display:block;margin:12px 0 6px;font-size:13px;color:#374151}
+    input[type="file"]{display:block}
+    .row{display:flex;gap:8px;align-items:center}
+    .row .flex{flex:1}
+    input[type="text"], select{
+      width:100%;padding:10px;border-radius:8px;border:1px solid #e6edf3;font-size:14px;box-sizing:border-box;
+    }
+    button{
+      background:var(--accent);color:white;border:0;padding:10px 14px;border-radius:8px;cursor:pointer;font-weight:600;
+    }
+    button:disabled{opacity:0.6;cursor:not-allowed}
+    .hint{font-size:13px;color:var(--muted);margin-top:10px}
+    .status{margin-top:14px;font-size:13px}
+    .note{margin-top:14px;padding:12px;background:#fbfbff;border-radius:8px;border:1px solid #eef2ff;color:#334155;font-size:13px}
+    footer{margin-top:18px;font-size:12px;color:var(--muted);text-align:center}
+    a.small{font-size:13px;color:var(--accent);text-decoration:none}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" role="main">
+      <h1>QR Code PDF — Frontend</h1>
+      <p class="lead">Upload file CSV / XLSX untuk menghasilkan PDF berisi QR code. File diunggah ke backend Go Anda yang menerima <code>POST /</code>.</p>
+
+      <label for="serverUrl">URL Backend (tempat menjalankan server Go)</label>
+      <div class="row">
+        <input id="serverUrl" class="flex" type="text" value="http://localhost:8080/" placeholder="http://example.com/ atau http://localhost:8080/" />
+        <button id="saveUrl">Simpan</button>
+      </div>
+
+      <form id="uploadForm" style="margin-top:12px">
+        <label for="file">Pilih file (.csv atau .xlsx)</label>
+        <input id="file" name="file" type="file" accept=".csv,.CSV,.xlsx,.xls" required />
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button id="sendBtn" type="submit">Upload & Generate PDF</button>
+          <button id="clearBtn" type="button" style="background:#ef4444">Clear</button>
+        </div>
+
+        <div class="hint">Header wajib pada file: <code>Nama Produk</code> dan <code>Kode</code> (kolom pertama = nama, kolom kedua = kode).</div>
+      </form>
+
+      <div class="status" id="status"></div>
+
+      <div class="note">
+        <strong>Catatan teknis:</strong>
+        <ul style="margin:8px 0 0;padding-left:18px">
+          <li>GitHub Pages hanya menampung file statis — backend Go harus tetap dijalankan di server.</li>
+          <li>Jika frontend di-domain lain, backend harus mengizinkan CORS (Access-Control-Allow-Origin) agar fetch berhasil.</li>
+        </ul>
+      </div>
+
+      <footer>
+        <div>Butuh bantuan deploy backend? Jalankan file <code>main.go</code> di server lalu isi URL pada kolom <em>URL Backend</em>.</div>
+        <div style="margin-top:6px"><a class="small" href="https://docs.github.com/en/pages" target="_blank" rel="noopener">Panduan GitHub Pages</a></div>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    (function(){
+      const form = document.getElementById('uploadForm');
+      const fileInput = document.getElementById('file');
+      const statusEl = document.getElementById('status');
+      const serverUrlInput = document.getElementById('serverUrl');
+      const saveUrlBtn = document.getElementById('saveUrl');
+      const sendBtn = document.getElementById('sendBtn');
+      const clearBtn = document.getElementById('clearBtn');
+
+      // Load saved backend URL from localStorage
+      const saved = localStorage.getItem('qr_backend_url');
+      if (saved) serverUrlInput.value = saved;
+
+      saveUrlBtn.addEventListener('click', () => {
+        localStorage.setItem('qr_backend_url', serverUrlInput.value.trim());
+        status('Saved backend URL', 'ok');
+      });
+
+      clearBtn.addEventListener('click', () => {
+        fileInput.value = '';
+        status('File input cleared');
+      });
+
+      function status(msg, kind){
+        statusEl.textContent = msg;
+        statusEl.style.color = kind === 'err' ? '#b91c1c' : '#064e3b';
+      }
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const file = fileInput.files[0];
+        if (!file) { status('Pilih file terlebih dahulu', 'err'); return; }
+
+        let url = serverUrlInput.value.trim();
+        if (!url) { status('Masukkan URL backend terlebih dahulu', 'err'); return; }
+        // ensure trailing slash is allowed; backend expects POST to "/"
+        try {
+          // build formdata
+          const fd = new FormData();
+          fd.append('file', file, file.name);
+
+          sendBtn.disabled = true;
+          status('Uploading & generating PDF...');
+
+          const resp = await fetch(url, {
+            method: 'POST',
+            body: fd,
+            // NOTE: do not set Content-Type; browser will set multipart boundary
+          });
+
+          if (!resp.ok) {
+            const text = await resp.text().catch(()=>null);
+            status('Server error: ' + (text || resp.statusText), 'err');
+            sendBtn.disabled = false;
+            return;
+          }
+
+          // response should be application/pdf
+          const blob = await resp.blob();
+          const filename = getFileNameFromDisposition(resp.headers.get('Content-Disposition')) || 'output_qr.pdf';
+          downloadBlob(blob, filename);
+          status('Selesai — file PDF akan terunduh.');
+        } catch (e) {
+          status('Gagal: ' + e.message, 'err');
+        } finally {
+          sendBtn.disabled = false;
+        }
+      });
+
+      function getFileNameFromDisposition(disposition) {
+        if (!disposition) return null;
+        // sederhana: cari filename=...
+        const m = disposition.match(/filename\*=UTF-8''(.+)|filename="([^"]+)"|filename=([^;]+)/i);
+        if (m) {
+          return decodeURIComponent(m[1] || m[2] || m[3]).trim();
+        }
+        return null;
+      }
+
+      function downloadBlob(blob, filename){
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename || 'output.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url), 1000);
+      }
+    })();
+  </script>
+</body>
+</html>
